@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Check, CheckCircle2, ChevronRight, CircleHelp, Lightbulb, RotateCcw, Sparkles } from 'lucide-react';
+import { CheckCircle2, ChevronRight, CircleHelp, Lightbulb, RotateCcw, Sparkles } from 'lucide-react';
 import './style.css';
 
 const answers = [
@@ -26,17 +26,97 @@ const answers = [
   { n: 20, dir: 'V', word: 'CRASE', clue: 'Fusão da preposição “a” com o artigo “a”, indicada pelo acento grave.' },
 ];
 const clean = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+const crosswordLayout = [
+  ['PROPAROXITONA', 1, 16, 'A'], ['INTERROGACAO', 13, 6, 'D'], ['RETICENCIAS', 13, 10, 'A'],
+  ['CIRCUNFLEXO', 9, 15, 'D'], ['ACENTUACAO', 10, 7, 'A'], ['PAROXITONA', 1, 16, 'D'],
+  ['PONTOFINAL', 19, 3, 'D'], ['PARENTESES', 5, 15, 'D'], ['EXCLAMACAO', 11, 5, 'D'],
+  ['DOISPONTOS', 7, 11, 'D'], ['TRAVESSAO', 19, 6, 'A'], ['PONTUACAO', 16, 0, 'D'],
+  ['DITONGO', 6, 25, 'A'], ['VIRGULA', 21, 0, 'D'], ['OXITONA', 5, 13, 'A'],
+  ['ACENTO', 7, 23, 'A'], ['HIATO', 3, 12, 'D'], ['AGUDO', 4, 11, 'A'],
+  ['CRASE', 9, 9, 'A'], ['TIL', 0, 21, 'A'],
+].map(([word, x, y, direction]) => ({
+  word, x, y, direction,
+  answer: answers.find((answer) => clean(answer.word) === word),
+})).sort((a, b) => a.y - b.y || a.x - b.x);
+const startNumbers = new Map();
+crosswordLayout.forEach((entry) => {
+  const key = `${entry.x},${entry.y}`;
+  if (!startNumbers.has(key)) startNumbers.set(key, startNumbers.size + 1);
+  entry.number = startNumbers.get(key);
+});
+const GRID_WIDTH = 28;
+const GRID_HEIGHT = 26;
 
 function App() {
   const [values, setValues] = useState(() => Object.fromEntries(answers.map((a) => [a.n, ''])));
   const [checked, setChecked] = useState(false);
   const [showHint, setShowHint] = useState(false);
-  const [active, setActive] = useState(1);
+  const [active, setActive] = useState(crosswordLayout[0].answer.n);
+  const cells = new Map();
+  crosswordLayout.forEach((entry) => {
+    const dx = entry.direction === 'A' ? 1 : 0;
+    const dy = entry.direction === 'D' ? 1 : 0;
+    Array.from(entry.word).forEach((letter, i) => {
+      const key = `${entry.x + dx * i},${entry.y + dy * i}`;
+      const cell = cells.get(key) || { owners: [], number: null };
+      cell.owners.push({ entry, i, letter });
+      if (i === 0) cell.number = entry.number;
+      cells.set(key, cell);
+    });
+  });
   const solved = answers.filter((a) => clean(values[a.n] || '') === clean(a.word)).length;
   const progress = Math.round((solved / answers.length) * 100);
-  const update = (n, value) => { setValues((prev) => ({ ...prev, [n]: value.toLocaleUpperCase('pt-BR') })); setChecked(false); };
-  const reset = () => { setValues(Object.fromEntries(answers.map((a) => [a.n, '']))); setChecked(false); setActive(1); };
+  const changeCell = (entry, index, value) => {
+    const character = value ? Array.from(value).at(-1).toLocaleUpperCase('pt-BR') : '';
+    const x = entry.x + (entry.direction === 'A' ? index : 0);
+    const y = entry.y + (entry.direction === 'D' ? index : 0);
+    const sharedOwners = cells.get(`${x},${y}`)?.owners || [{ entry, i: index }];
+    setValues((previous) => {
+      const next = { ...previous };
+      sharedOwners.forEach((owner) => {
+        const letters = Array.from(previous[owner.entry.answer.n] || '');
+        while (letters.length < owner.entry.word.length) letters.push(' ');
+        letters[owner.i] = character || ' ';
+        next[owner.entry.answer.n] = letters.join('');
+      });
+      return next;
+    });
+    setChecked(false);
+  };
+  const focusCell = (entry, index = 0) => {
+    const dx = entry.direction === 'A' ? 1 : 0;
+    const dy = entry.direction === 'D' ? 1 : 0;
+    const x = entry.x + dx * index;
+    const y = entry.y + dy * index;
+    setActive(entry.answer.n);
+    requestAnimationFrame(() => document.querySelector(`[data-cell="${x},${y}"]`)?.focus());
+  };
+  const reset = () => { setValues(Object.fromEntries(answers.map((a) => [a.n, '']))); setChecked(false); setActive(crosswordLayout[0].answer.n); };
   const submit = () => setChecked(true);
+  const board = Array.from({ length: GRID_HEIGHT }, (_, y) => Array.from({ length: GRID_WIDTH }, (_, x) => {
+    const cell = cells.get(`${x},${y}`);
+    if (!cell) return <span className="crossword-empty" key={`${x}-${y}`} />;
+    const owner = cell.owners.find((item) => item.entry.answer.n === active) || cell.owners[0];
+    const current = cell.owners.find((item) => item.entry.answer.n === active && Array.from(values[active] || '')[item.i]?.trim())
+      || cell.owners.find((item) => Array.from(values[item.entry.answer.n] || '')[item.i]?.trim()) || owner;
+    const character = (Array.from(values[current.entry.answer.n] || '')[current.i] || '').trim();
+    const complete = cell.owners.every((item) => Array.from(values[item.entry.answer.n] || '')[item.i]?.trim());
+    const correct = complete && cell.owners.every((item) => clean(Array.from(values[item.entry.answer.n] || '')[item.i] || '') === item.letter);
+    const belongsToActive = cell.owners.some((item) => item.entry.answer.n === active);
+    return <span className={`crossword-square ${belongsToActive ? 'active-square' : ''} ${complete && correct ? 'square-correct' : ''} ${checked && complete && !correct ? 'square-wrong' : ''}`} key={`${x}-${y}`}>
+      {cell.number && <span className="square-number">{cell.number}</span>}
+      <input data-cell={`${x},${y}`} aria-label={`Casa ${cell.number || ''} ${x + 1}, ${y + 1}`} value={character}
+        onFocus={() => setActive(owner.entry.answer.n)}
+        onChange={(event) => { changeCell(owner.entry, owner.i, event.target.value); if (owner.i + 1 < owner.entry.word.length) focusCell(owner.entry, owner.i + 1); }}
+        onKeyDown={(event) => {
+          const entry = crosswordLayout.find((item) => item.answer.n === active) || owner.entry;
+          const index = entry.direction === 'A' ? x - entry.x : y - entry.y;
+          if (event.key === 'Backspace' && !character && index > 0) { event.preventDefault(); changeCell(entry, index - 1, ''); focusCell(entry, index - 1); }
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); focusCell(entry, Math.min(entry.word.length - 1, index + 1)); }
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); focusCell(entry, Math.max(0, index - 1)); }
+        }} maxLength={1} autoComplete="off" spellCheck="false" />
+    </span>;
+  }));
 
   return <div className="site-shell">
     <nav className="topbar"><a className="brand" href="#top"><span className="brand-mark">&</span><span>caderno<span className="brand-dot">.</span></span></a><div className="nav-center"><span className="nav-dot"/> LÍNGUA PORTUGUESA <span className="nav-slash">/</span> 1º BIMESTRE</div><a className="nav-link" href="#sobre">Sobre a atividade <ChevronRight size={14}/></a></nav>
@@ -50,12 +130,12 @@ function App() {
 
       <section className="workspace">
         <div className="board-panel"><div className="panel-top"><div className="panel-title"><span className="panel-icon"><Sparkles size={15}/></span><div><strong>Complete a cruzadinha</strong><small>Preencha as casas seguindo as pistas</small></div></div><button className="reset-btn" onClick={reset} title="Limpar respostas"><RotateCcw size={15}/><span>Recomeçar</span></button></div>
-          <div className="answer-grid">{answers.map((a) => { const good = clean(values[a.n] || '') === clean(a.word); const bad = checked && !good; const letters = Array.from({ length: clean(a.word).length }, (_, i) => Array.from(values[a.n] || '')[i] || ''); return <label key={a.n} className={`answer-row ${active === a.n ? 'selected' : ''} ${good ? 'correct' : ''} ${bad ? 'incorrect' : ''}`} onClick={() => setActive(a.n)}><span className="answer-number">{a.n}</span><span className="letter-cells">{letters.map((letter, i) => <span className="letter-cell" key={i}>{letter}</span>)}</span><input aria-label={`Resposta ${a.n}`} value={values[a.n]} onChange={(e) => update(a.n, e.target.value)} onFocus={() => setActive(a.n)} autoComplete="off" spellCheck="false" maxLength={clean(a.word).length}/>{good && <Check size={14} className="row-check"/>}</label>; })}</div>
+          <div className="crossword-board" role="group" aria-label="Grade da cruzadinha">{board}</div>
           <div className="board-actions"><button className="hint-btn" onClick={() => setShowHint((v) => !v)}><Lightbulb size={16}/>{showHint ? 'Ocultar dica' : 'Precisa de uma dica?'}</button><button className="check-btn" onClick={submit}>Conferir respostas <ChevronRight size={16}/></button></div>
-          {showHint && <div className="hint-box"><CircleHelp size={17}/><p><strong>Uma pista:</strong> comece pelas palavras que você já conhece. A dica informa o número de letras; use as setas para identificar os dois temas.</p></div>}
+          {showHint && <div className="hint-box"><CircleHelp size={17}/><p><strong>Uma pista:</strong> comece pelas palavras que você já conhece. Observe os números nas casas iniciais e como as respostas se cruzam.</p></div>}
           {checked && <div className={`result-box ${solved === 20 ? 'all-done' : ''}`}><CheckCircle2 size={18}/><div><strong>{solved === 20 ? 'Cruzadinha completa!' : `${solved} de 20 respostas corretas`}</strong><span>{solved === 20 ? 'Agora é hora de explicar as pistas para o grupo.' : 'Revise as respostas marcadas e tente novamente.'}</span></div></div>}
         </div>
-        <aside className="clues-panel"><div className="clues-heading"><div><div className="section-kicker">AS PISTAS</div><h3>Encontre a palavra</h3></div><span className="clue-count">20 pistas</span></div><div className="clue-list">{answers.map((a) => <button key={a.n} onClick={() => { setActive(a.n); document.querySelector(`input[aria-label="Resposta ${a.n}"]`)?.focus(); }} className={`clue ${active === a.n ? 'active' : ''}`}><span className="clue-index">{String(a.n).padStart(2, '0')}</span><span className="clue-body"><span className="clue-text">{a.clue}</span></span><ChevronRight className="clue-arrow" size={15}/></button>)}</div></aside>
+        <aside className="clues-panel"><div className="clues-heading"><div><div className="section-kicker">AS PISTAS</div><h3>Encontre a palavra</h3></div><span className="clue-count">20 pistas</span></div><div className="clue-list">{crosswordLayout.map((entry) => <button key={entry.number} onClick={() => focusCell(entry)} className={`clue ${active === entry.answer.n ? 'active' : ''}`}><span className="clue-index">{String(entry.number).padStart(2, '0')}</span><span className="clue-body"><span className="clue-direction">{entry.direction === 'A' ? 'HORIZONTAL' : 'VERTICAL'}</span><span className="clue-text">{entry.answer.clue}</span></span><ChevronRight className="clue-arrow" size={15}/></button>)}</div></aside>
       </section>
 
       <section className="group-note" id="sobre"><div className="note-icon">✳</div><div><div className="section-kicker">APRENDER JUNTOS</div><h2>Uma boa conversa também<br/>faz parte da resposta.</h2><p>Formem grupos, debatam as pistas e compartilhem o raciocínio. Depois, façam uma correção coletiva para retomar os conceitos que merecem mais atenção.</p></div><div className="note-side"><span>OBJETIVO</span><p>Reconhecer e aplicar sinais de pontuação e regras de acentuação gráfica.</p><span className="note-line"/><span>CONTEÚDOS</span><p>Pontuação <i>·</i> Acentuação gráfica</p></div></section>
